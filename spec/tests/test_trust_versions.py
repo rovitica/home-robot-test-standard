@@ -1,6 +1,7 @@
-"""Tests of trust entry versions v0 and v0.4 (spec/v0.md §7, §12, §14): the v0 verdict rule, which tests bias and
-scatter against the tolerance separately, and the v0.4 limits-of-agreement rule with its padding check, the label
-disagree_unresolved, NOT DETERMINED and the demonstrated tolerances. Standard library only.
+"""Tests of trust entry versions v0, v0.4 and v0.5 (spec/v0.md §7, §12, §14): the v0 verdict rule, which tests bias
+and scatter against the tolerance separately, and the v0.4 limits-of-agreement rule with its padding check, the label
+disagree_unresolved, NOT DETERMINED and the demonstrated tolerances; v0.5's named input methods, the plan alpha they
+need, and the referent's v0.5 name. Standard library only.
 
     python3 -I -m unittest discover -s spec/tests
 """
@@ -117,11 +118,109 @@ class WidowXExample(unittest.TestCase):
         self.assertFalse(problems(v4))
 
 
+class V0_5(unittest.TestCase):
+    """v0.5 (§7, Input methods; §14): the v0.4 rule with the input methods named and the referent's v0.5 name."""
+
+    def export(self):
+        recs = widowx()
+        for r in recs.values():
+            if r["record"] == "trust_entry":
+                validate.as_v0_5(r)
+        return recs
+
+    def test_v0_5_export_keeps_disagree_scatter(self):
+        recs = self.export()
+        self.assertFalse(problems(recs))
+        t = recs[graded_name(recs)]
+        self.assertEqual(verdict(t), ("disagree_scatter", ()))
+        self.assertEqual((round(t["delta_agree"], 3), round(t["delta_disagree"], 3)), (1.159, 0.694))
+        self.assertEqual((t["bias"]["method"], t["scatter_net"]["method"]), ("raw_ac", "bootstrap_inversion_u015"))
+        # The all-cells intervals are the v0.5 ones, not the published v0 entry's.
+        published = widowx()[graded_name(recs)]
+        self.assertNotEqual(t["bias"]["ci95"], published["bias"]["ci95"])
+        self.assertNotEqual(t["scatter_net"]["ci95"][1], published["scatter_net"]["ci95"][1])
+        self.assertEqual(t["scatter_net"]["ci95"][0], published["scatter_net"]["ci95"][0])   # lower limit unchanged
+        self.assertEqual(t["bias"]["value"], published["bias"]["value"])
+        dA, dD = validate.demonstrated(t)
+        self.assertAlmostEqual(dA, t["delta_agree"], places=12)
+        self.assertAlmostEqual(dD, t["delta_disagree"], places=12)
+
+    def test_methods_follow_the_intervals(self):
+        recs = self.export()
+        g = graded_name(recs)
+        for key, bad in (("bias", "jeffreys_these_cells"), ("scatter_net", "bootstrap_inversion")):
+            for value in (bad, None):
+                r = copy.deepcopy(recs)
+                r[g][key]["method"] = value
+                self.assertTrue(problems(r).get(g), (key, value))
+            r = copy.deepcopy(recs)
+            del r[g][key]["method"]
+            self.assertIn(f"missing field `{key}.method`", problems(r)[g])
+
+    def test_v0_4_refuses_the_v0_5_fields(self):
+        recs = widowx()
+        g = graded_name(recs)
+        validate.as_v0_4(recs[g])
+        r = copy.deepcopy(recs)
+        r[g]["bias"]["method"] = "raw_ac"
+        self.assertIn("unknown field `bias.method`", problems(r)[g])
+        r = copy.deepcopy(recs)
+        r[g]["spec_version"] = "v0.5"
+        msgs = problems(r)[g]
+        for f in ("bias.method", "scatter_net.method", "referent.independent_of_simulation_provider"):
+            self.assertIn(f"missing field `{f}`", msgs)
+
+    def test_referent_rename(self):
+        """The v0.5 name only under v0.5; the earlier name only under v0 and v0.4; the link compares across names."""
+        recs = self.export()
+        g = graded_name(recs)
+        r = copy.deepcopy(recs)
+        r[g]["referent"]["independent_of_vendor"] = r[g]["referent"].pop("independent_of_simulation_provider")
+        self.assertIn("unknown field `referent.independent_of_vendor`", problems(r)[g])
+        r = copy.deepcopy(recs)
+        r[g]["referent"]["independent_of_simulation_provider"] = True
+        self.assertIn("pairing and referent independence must be the plan's", problems(r)[g])
+        v0 = widowx()
+        validate.as_v0_4(v0[g])
+        v0[g]["referent"] = validate.v0_5_referent(v0[g]["referent"])
+        self.assertIn("unknown field `referent.independent_of_simulation_provider`", problems(v0)[g])
+
+    def test_v0_5_plan(self):
+        recs = self.export()
+        plan = next(n for n, r in recs.items() if r["record"] == "assessment_plan")
+        recs[plan]["spec_version"] = "v0.5"
+        self.assertIn("unknown field `referent.independent_of_vendor`", problems(recs)[plan])
+        recs[plan]["referent"] = validate.v0_5_referent(recs[plan]["referent"])
+        for r in recs.values():
+            if r["record"] == "trust_entry":
+                r["plan_sha256"] = validate.record_sha(recs[plan])
+        self.assertFalse(problems(recs))
+
+    def test_methods_only_at_plan_alpha_0_05(self):
+        """A plan with another alpha carries no v0.5 entry, with or without methods; its entries are written as v0.4."""
+        for export in (validate.as_v0_5, validate.as_v0_4):
+            recs = widowx()
+            plan = next(n for n, r in recs.items() if r["record"] == "assessment_plan")
+            recs[plan]["verdict_rules"]["alpha"] = 0.0167
+            for r in recs.values():
+                if r["record"] == "trust_entry":
+                    export(r)
+                    r["plan_sha256"] = validate.record_sha(recs[plan])
+            got = problems(recs)
+            if export is validate.as_v0_5:
+                entries = {n for n, r in recs.items() if r["record"] == "trust_entry"}
+                self.assertEqual(set(got), entries)   # the not_yet_calibrated entry, which names no method, too
+                for n in entries:
+                    self.assertIn("plan alpha of 0.05", " ".join(got[n]))
+            else:
+                self.assertFalse(got)
+
+
 class Labels(unittest.TestCase):
     def test_version_labels(self):
         recs = widowx()
         g = graded_name(recs)
-        for label in ("v0.1", "v0.2", "v0.3", "v1"):
+        for label in ("v0.1", "v0.2", "v0.3", "v0.6", "v1"):
             bad = copy.deepcopy(recs)
             bad[g]["spec_version"] = label
             self.assertTrue(problems(bad), label)

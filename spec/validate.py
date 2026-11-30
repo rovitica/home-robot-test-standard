@@ -34,6 +34,10 @@ VERDICTS = ("agree", "disagree_offset", "disagree_scatter", "disagree_offset_and
 VERDICTS_V0_4 = VERDICTS + ("disagree_unresolved",)   # §7, from v0.4
 Z_LOA = 1.96                 # 95% limits of agreement, |bias| + 1.96 x scatter (§7, v0.4)
 LOA_METHODS = ("union_bound",)   # §7 v0.4: methods that compute the bounds on the limits of agreement
+LOA_LABELS = ("v0.4", "v0.5")    # trust-entry labels that follow the limits-of-agreement rule (§7)
+BIAS_METHODS = ("raw_ac",)       # §7 v0.5, Input methods: bias interval methods with checked one-sided coverage
+SCATTER_METHODS = ("bootstrap_inversion_u015",)   # §7 v0.5, Input methods: scatter interval methods, likewise
+METHOD_ALPHA = 0.05              # §7 v0.5: the plan alpha at which the input methods were checked
 DELTA_TOL = 1e-9             # delta_agree and delta_disagree must equal the recomputed bounds to this
 CELL_LABELS = ("DISAGREE", "AGREE", "INCONCLUSIVE", "FLOOR")
 REPORTED = ("customer_draft", "customer_final")   # plan statuses whose verdicts reach a customer (§13.3)
@@ -208,7 +212,23 @@ TRUST_ENTRY_V0_4 = dict(
     verdict_rule=one_of("limits_of_agreement"), loa_method=one_of(*LOA_METHODS), non_floor=opt(NON_FLOOR),
     delta_agree=opt(lambda v: number(v) and v >= 0), delta_disagree=opt(positive),
 )
-TRUST_VERSIONS = {"v0": TRUST_ENTRY, "v0.4": TRUST_ENTRY_V0_4}
+# §7, v0.5: the v0.4 rule and fields, with the methods of the two input intervals named (`bias.method`,
+# `scatter_net.method`, each null exactly when its interval is null) and the referent's independence under its v0.5 name.
+TRUST_ENTRY_V0_5 = dict(
+    TRUST_ENTRY_V0_4, spec_version=one_of("v0.5"),
+    bias=shape({"value": opt(number), "ci95": opt(pair), "ci95_clustered": opt(pair),
+                "method": opt(one_of(*BIAS_METHODS))}),
+    scatter_net=shape({"value": opt(lambda v: number(v) and v >= 0), "ci95": opt(pair),
+                       "method": opt(one_of(*SCATTER_METHODS))}),
+    referent=shape({"dataset_ids": list_of(text, True), "producer": text,
+                    "independent_of_simulation_provider": INDEPENDENCE}),
+)
+TRUST_VERSIONS = {"v0": TRUST_ENTRY, "v0.4": TRUST_ENTRY_V0_4, "v0.5": TRUST_ENTRY_V0_5}
+
+
+def independence(referent):
+    """The referent's independence from the simulation provider, under its v0.5 name or its earlier name."""
+    return referent.get("independent_of_simulation_provider", referent.get("independent_of_vendor"))
 
 CELL_AGREEMENT = {
     "record": one_of("cell_agreement"), "spec_version": one_of("v0"), "assessment_id": text, "cell": CELL,
@@ -243,6 +263,14 @@ ASSESSMENT_PLAN = {
     "fixed_at": lambda v: isinstance(v, str) and UTC.fullmatch(v) is not None, "fixed_before_data": boolean,
     "fixed_note": opt(text), "source_document": opt(FILE_REF), "synthetic": boolean,
 }
+# §12.2, v0.5: the referent's independence takes its v0.5 name; every other field as in v0.
+ASSESSMENT_PLAN_V0_5 = dict(
+    ASSESSMENT_PLAN, spec_version=one_of("v0.5"),
+    referent=shape({"dataset_ids": list_of(text, True), "producer": text, "grader": shape(GRADER),
+                    "termination_rule": shape(TERMINATION), "independent_of_simulation_provider": INDEPENDENCE,
+                    "pairing": one_of("cell", "layout", "episode"), "real_repeat": opt(text)}),
+)
+PLAN_VERSIONS = {"v0": ASSESSMENT_PLAN, "v0.5": ASSESSMENT_PLAN_V0_5}
 
 CALIBRATION_MANIFEST = {
     "record": one_of("calibration_manifest"), "spec_version": one_of("v0"), "id": text, "simulator": SIMULATOR,
@@ -393,10 +421,11 @@ EPISODE_VERSIONS = {"v0": EPISODE, "v0.1": EPISODE_V0_1, "v0.2": EPISODE_V0_2, "
 
 
 def schema_of(rec):
-    """The schema for a record: by kind, and for an episode record by its spec_version (unknown versions get v0's
-    schema, which then names the bad spec_version)."""
+    """The schema for a record: by kind, and for an episode record, a trust entry or an assessment plan by its
+    spec_version (unknown versions get v0's schema, which then names the bad spec_version)."""
     kind = rec.get("record") if isinstance(rec, dict) else None
-    versions = {"episode": (EPISODE_VERSIONS, EPISODE), "trust_entry": (TRUST_VERSIONS, TRUST_ENTRY)}.get(kind)
+    versions = {"episode": (EPISODE_VERSIONS, EPISODE), "trust_entry": (TRUST_VERSIONS, TRUST_ENTRY),
+                "assessment_plan": (PLAN_VERSIONS, ASSESSMENT_PLAN)}.get(kind)
     if versions is not None:
         sv = rec.get("spec_version")
         return versions[0].get(sv, versions[1]) if isinstance(sv, str) else versions[1]
@@ -717,7 +746,7 @@ def check_trust_entry(t):
     elif b["ci95"] is None or sc["value"] is None or t["n_cells"] == 0 or t["n_real_episodes"] == 0:
         out.append("a verdict other than not_yet_calibrated needs the bias interval (bias.ci95), scatter and at least "
                    "one cell")
-    elif t["spec_version"] == "v0.4":
+    elif t["spec_version"] in LOA_LABELS:
         out += check_loa_entry(t)
     elif v != "floor":
         want, possible = rule_verdict(b["ci95"], sc["value"], sc["ci95"], t["tolerance"])
@@ -726,8 +755,12 @@ def check_trust_entry(t):
                        f"and tolerance")
         elif v == "not_determined" and set(t["verdict_possible"] or ()) != set(possible):
             out.append(f"verdict_possible must be {', '.join(possible)} by the §6.3 rule")
-    if t["spec_version"] == "v0.4" and v == "not_yet_calibrated":
+    if t["spec_version"] in LOA_LABELS and v == "not_yet_calibrated":
         out += check_loa_entry(t)
+    if t["spec_version"] == "v0.5":
+        for key in ("bias", "scatter_net"):
+            if (t[key]["method"] is None) != (t[key]["ci95"] is None):
+                out.append(f"{key}.method is given exactly when {key}.ci95 is (§7, Input methods)")
     if t["kpi"] is not None and t["plan_sha256"] is None:
         out.append("kpi names a KPI of a plan, so plan_sha256 is required")
     out += interval_holds("bias.ci95", b["value"], b["ci95"])
@@ -1141,9 +1174,13 @@ def trust_links(t, index, cell_records, cells_failed):
         out.append("assessment_id must be the plan's id")
     if (t["simulator"], t["embodiment"]) != (plan["subject"]["simulator"], plan["subject"]["embodiment"]):
         out.append("simulator and embodiment must be the plan subject's")
-    if (t["pairing"], t["referent"]["independent_of_vendor"]) != (plan["referent"]["pairing"],
-                                                                  plan["referent"]["independent_of_vendor"]):
+    if (t["pairing"], independence(t["referent"])) != (plan["referent"]["pairing"], independence(plan["referent"])):
         out.append("pairing and referent independence must be the plan's")
+    if t["spec_version"] == "v0.5" and abs(plan["verdict_rules"]["alpha"] - METHOD_ALPHA) > 1e-12:
+        out.append(f"a v0.5 entry needs a plan alpha of {METHOD_ALPHA}: the v0.5 input methods were checked only there; "
+                   f"under alpha "
+                   f"{plan['verdict_rules']['alpha']} the input coverage is unchecked, so the plan's entries are written "
+                   f"as v0.4, which name no input method (§7, Input methods)")
     if t["kpi"] is not None:
         kpi = next((k for k in plan["kpis"] if k["id"] == t["kpi"]), None)
         if kpi is None:
@@ -1157,7 +1194,7 @@ def trust_links(t, index, cell_records, cells_failed):
         if cells and (t["verdict"] == "floor") != all(c["label"] == "FLOOR" for c in cells):
             out.append("verdict is floor exactly when every cell is FLOOR")
         non_floor = sum(c["label"] != "FLOOR" for c in cells)
-        if cells and t["spec_version"] == "v0.4" and t["non_floor"] is not None \
+        if cells and t["spec_version"] in LOA_LABELS and t["non_floor"] is not None \
                 and t["non_floor"]["n_cells"] != non_floor and (plan["id"], t["kpi"]) not in cells_failed:
             out.append(f"non_floor.n_cells must count the plan's cell agreement records not labelled FLOOR ({non_floor})")
         if (plan["id"], t["kpi"]) in cells_failed:
@@ -1227,6 +1264,30 @@ WIDOWX_V0_4 = {
 WIDOWX_V0_4_UNCALIBRATED = {"spec_version": "v0.4", "verdict_rule": "limits_of_agreement", "loa_method": "union_bound",
                             "non_floor": None, "delta_agree": None, "delta_disagree": None}
 
+# The WidowX example's graded entry as a v0.5 export (§7, Input methods): the bias and scatter intervals over all 24 cells
+# and over the 14 non-FLOOR cells recomputed from the published counts by the v0.5 methods (bias raw_ac; scatter upper
+# limit at one-sided 0.015, B = 10,000, seeds as the example's), and the demonstrated tolerances from them, as computed
+# by our reference implementation (2026-11-28). The bias and scatter points are the published entry's;
+# bias.ci95_clustered is kept from it. The verdict stays disagree_scatter.
+WIDOWX_V0_5 = {
+    "spec_version": "v0.5", "verdict_rule": "limits_of_agreement", "loa_method": "union_bound",
+    "bias": {"value": -0.06166666666666667, "ci95": [-0.08537005139293377, -0.037963281940399565], "method": "raw_ac"},
+    "scatter_net": {"value": 0.3639008368336676, "ci95": [0.33491125424161544, 0.3924199656102718],
+                    "method": "bootstrap_inversion_u015"},
+    "non_floor": {"n_cells": 14,
+                  "bias": {"value": -0.10714285714285714, "ci95": [-0.14527610750098705, -0.06900960678472723]},
+                  "scatter_net": {"value": 0.4788519633018395, "ci95": [0.4401165266801726, 0.5172814559798332]}},
+    "delta_agree": 1.15914776122146, "delta_disagree": 0.6943893402539658,
+}
+WIDOWX_V0_5_UNCALIBRATED = dict(WIDOWX_V0_4_UNCALIBRATED, spec_version="v0.5")
+
+
+def v0_5_referent(referent):
+    """The referent block with its independence under the v0.5 name."""
+    out = {k: v for k, v in referent.items() if k != "independent_of_vendor"}
+    out["independent_of_simulation_provider"] = independence(referent)
+    return out
+
 
 def as_v0_4(t, **fields):
     """A trust entry exported as v0.4 in memory: the v0.4 fields of the WidowX example (or null for a
@@ -1234,6 +1295,31 @@ def as_v0_4(t, **fields):
     recompute = fields.pop("recompute", False)
     t.update(copy.deepcopy(WIDOWX_V0_4_UNCALIBRATED if t["verdict"] == "not_yet_calibrated" else WIDOWX_V0_4))
     t.update(fields)
+    if recompute:
+        t["delta_agree"], t["delta_disagree"] = demonstrated(t)
+    return t
+
+
+def as_v0_5(t, **fields):
+    """A trust entry exported as v0.5 in memory: for the graded WidowX entry, WIDOWX_V0_5 replaces the all-cells bias
+    and scatter intervals as well as the non-FLOOR inputs and the demonstrated tolerances (bias.ci95_clustered kept);
+    a not_yet_calibrated entry takes null v0.5 fields and null methods. The referent takes the v0.5 name. Then
+    `fields`; a `bias` or `scatter_net` given without `method` gets the listed method when its interval is given and
+    null otherwise; delta_agree and delta_disagree recomputed when `recompute` is true."""
+    recompute = fields.pop("recompute", False)
+    t["referent"] = v0_5_referent(t["referent"])
+    if t["verdict"] == "not_yet_calibrated":
+        t.update(copy.deepcopy(WIDOWX_V0_5_UNCALIBRATED))
+        t["bias"] = dict(t["bias"], method=None)
+        t["scatter_net"] = dict(t["scatter_net"], method=None)
+    else:
+        w = copy.deepcopy(WIDOWX_V0_5)
+        w["bias"]["ci95_clustered"] = t["bias"]["ci95_clustered"]
+        t.update(w)
+    t.update(fields)
+    for key, method in (("bias", BIAS_METHODS[0]), ("scatter_net", SCATTER_METHODS[0])):
+        if "method" not in t[key]:
+            t[key] = dict(t[key], method=method if t[key]["ci95"] is not None else None)
     if recompute:
         t["delta_agree"], t["delta_disagree"] = demonstrated(t)
     return t
@@ -1432,6 +1518,32 @@ def selftest(records):
                 as_v0_4(recs[name], recompute="delta_agree" not in fields and "delta_disagree" not in fields, **fields)
         return apply
 
+    def v05(name=None, **fields):
+        """Both trust entries exported as v0.5 (as_v0_5), then `fields` applied to entry `name` with the demonstrated
+        tolerances recomputed from its own inputs unless `fields` gives them."""
+        def apply(recs):
+            for r in recs.values():
+                if r["record"] == "trust_entry":
+                    as_v0_5(r)
+            if name is not None:
+                as_v0_5(recs[name], recompute="delta_agree" not in fields and "delta_disagree" not in fields, **fields)
+        return apply
+
+    def replan(recs, **changes):   # the plan changed; trust entries follow its new hash
+        for k, v in changes.items():
+            if k == "alpha":
+                recs[plan]["verdict_rules"]["alpha"] = v
+            elif k == "v0_5":
+                recs[plan]["spec_version"] = "v0.5"
+                if v:
+                    recs[plan]["referent"] = v0_5_referent(recs[plan]["referent"])
+        for r in recs.values():
+            if r["record"] == "trust_entry":
+                r["plan_sha256"] = record_sha(recs[plan])
+
+    def renamed_back(t):   # a v0.5 entry with the referent's earlier name
+        t["referent"]["independent_of_vendor"] = t["referent"].pop("independent_of_simulation_provider")
+
     # Separate-rule AGREE: bias interval inside ±δ and scatter upper bound ≤ δ, but U = 0.1 + 1.96 × 0.2 = 0.492 > δ.
     v0_agree = dict(bias={"value": 0.0, "ci95": [-0.1, 0.1], "ci95_clustered": None},
                     scatter_net={"value": 0.1, "ci95": [0.0, 0.2]})
@@ -1477,6 +1589,40 @@ def selftest(records):
             graded, verdict="disagree_scatter", **no_interval)),
         "v0.4: not_yet_calibrated with non-FLOOR inputs": (uncalibrated, lambda recs: (
             v04()(recs), recs[uncalibrated].update(non_floor={"n_cells": 0, "bias": None, "scatter_net": None}))),
+        "v0.5: an unknown bias method": (graded, lambda recs: (
+            v05()(recs), recs[graded]["bias"].update(method="jeffreys_these_cells"))),
+        "v0.5: an unknown scatter method": (graded, lambda recs: (
+            v05()(recs), recs[graded]["scatter_net"].update(method="bootstrap_inversion"))),
+        "v0.5: without bias.method": (graded, lambda recs: (v05()(recs), recs[graded]["bias"].pop("method"))),
+        "v0.5: without scatter_net.method": (graded, lambda recs: (
+            v05()(recs), recs[graded]["scatter_net"].pop("method"))),
+        "v0.5: bias method null beside an interval": (graded, lambda recs: (
+            v05()(recs), recs[graded]["bias"].update(method=None))),
+        "v0.5: scatter method named beside a null interval": (graded, v05(
+            graded, verdict="not_determined",
+            verdict_possible=["disagree_scatter", "disagree_unresolved", "inconclusive"],
+            scatter_net={"value": 0.364, "ci95": None, "method": "bootstrap_inversion_u015"},
+            non_floor=dict(WIDOWX_V0_5["non_floor"], scatter_net={"value": 0.479, "ci95": None}))),
+        "v0.5: not_yet_calibrated with a method": (uncalibrated, lambda recs: (
+            v05()(recs), recs[uncalibrated]["bias"].update(method="raw_ac"))),
+        "v0.5: the referent's earlier name": (graded, lambda recs: (v05()(recs), renamed_back(recs[graded]))),
+        "v0.5: referent independence not the plan's (across names)": (graded, lambda recs: (
+            v05()(recs), recs[graded]["referent"].update(independent_of_simulation_provider=False))),
+        "v0.5: the v0.4 export's delta_agree beside the v0.5 intervals": (graded, v05(
+            graded, delta_agree=1.1488207496959124, delta_disagree=0.6943893402539658)),
+        "v0.5: methods named under a plan alpha other than 0.05": (graded, lambda recs: (
+            v05()(recs), replan(recs, alpha=0.0167))),
+        "v0.5: an entry without methods (not_yet_calibrated) under a plan alpha other than 0.05": (
+            uncalibrated, lambda recs: (v05()(recs), replan(recs, alpha=0.0167))),
+        "v0.5: scatter method null beside an interval": (graded, lambda recs: (
+            v05()(recs), recs[graded]["scatter_net"].update(method=None))),
+        "v0.4: a v0.5 method field": (graded, lambda recs: (v04()(recs), recs[graded]["bias"].update(method="raw_ac"))),
+        "v0.4: the referent's v0.5 name": (graded, lambda recs: (
+            v04()(recs), recs[graded].update(referent=v0_5_referent(recs[graded]["referent"])))),
+        "trust entry labelled v0.5 without the v0.5 fields": (graded, lambda recs: (
+            v04()(recs), recs[graded].update(spec_version="v0.5"))),
+        "plan labelled v0.5 with the referent's earlier name": (plan, lambda recs: replan(recs, v0_5=False)),
+        "plan labelled v0.6": setter(plan, ["spec_version"], "v0.6"),
         "trust entry labelled v0.3": setter(graded, ["spec_version"], "v0.3"),
         "trust entry labelled v0.4 without the v0.4 fields": setter(graded, ["spec_version"], "v0.4"),
         "synthetic reference set": setter(ref, ["synthetic"], True),
@@ -1739,6 +1885,21 @@ def selftest(records):
         "v0.4: not_determined without a scatter interval": v04(
             graded, verdict="not_determined",
             verdict_possible=["disagree_scatter", "disagree_unresolved", "inconclusive"], **no_interval),
+        "v0.5 export of the WidowX entries (disagree_scatter, delta_A 1.159, delta_D 0.694; not_yet_calibrated)": v05(),
+        "v0.5 entries under a v0.5 plan (the referent's v0.5 name on both)": lambda recs: (
+            v05()(recs), replan(recs, v0_5=True)),
+        "v0.5: not_determined without a scatter interval, scatter method null": v05(
+            graded, verdict="not_determined",
+            verdict_possible=["disagree_scatter", "disagree_unresolved", "inconclusive"],
+            scatter_net={"value": 0.364, "ci95": None},
+            non_floor=dict(WIDOWX_V0_5["non_floor"], scatter_net={"value": 0.479, "ci95": None})),
+        "v0.5: AGREE over all cells and the non-FLOOR cells": v05(
+            graded, verdict="agree", bias={"value": 0.0, "ci95": [-0.05, 0.05], "ci95_clustered": None},
+            scatter_net={"value": 0.0, "ci95": [0.0, 0.05]},
+            non_floor={"n_cells": 14, "bias": {"value": 0.0, "ci95": [-0.06, 0.06]},
+                       "scatter_net": {"value": 0.0, "ci95": [0.0, 0.08]}}),
+        "v0.4 entries under a plan alpha other than 0.05 (no method named)": lambda recs: (
+            v04()(recs), replan(recs, alpha=0.0167)),
         "complete twin calibration": complete()[1],
         "customer plan on a calibrated twin": link_plan("customer_final"),
         "customer plan on an uncalibrated twin, no verdict reported": customer_not_reported,
