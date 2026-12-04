@@ -1,10 +1,10 @@
-# Robotense home robot test standard
+# Rovitica home robot test standard
 
-The Robotense test standard defines how a home-robot test is written, how each trial is recorded and scored, and how far a simulated result can be relied on for a real robot. `spec/v0.md` defines the scenario document (one per test: the task, the scene and its named objects, the factors that may vary, the goal with its margins, the constraints and the stages), the episode record (one per trial), the trust entry, the benchmark records (reference set and entry card), the credibility assessment records (cell agreement, assessment plan and calibration manifest) and the twin calibration record. `spec/variance-v0.md` defines the home variance classification, a shared vocabulary for the conditions a home robot operates in, and the variance card, the record format for one condition, which compiles into scene edits and the factors of a scenario document.
+The Rovitica test standard defines how a home-robot test is written, how each trial is recorded and scored, and how far a simulated result can be relied on for a real robot. `spec/v0.md` defines the scenario document (one per test: the task, the scene and its named objects, the factors that may vary, the goal with its margins, the constraints and the stages), the episode record (one per trial), the trust entry, the benchmark records (reference set and entry card), the credibility assessment records (cell agreement, assessment plan and calibration manifest) and the twin calibration record. `spec/variance-v0.md` defines the home variance classification, a shared vocabulary for the conditions a home robot operates in, and the variance card, the record format for one condition, which compiles into scene edits and the factors of a scenario document.
 
 ## Status
 
-Version v0, draft. Robotense publishes and maintains the standard. The episode record is at v0.3 and the trust entry at v0.4; the other records are at v0. `spec/variance-v0.md` is draft v0 with draft v0.1 additions. Versioning rules are in `spec/v0.md` §14.
+Version v0, draft. Rovitica publishes and maintains the standard. The episode record is at v0.3 and the trust entry at v0.4; the other records are at v0. `spec/variance-v0.md` is draft v0 with draft v0.1 additions. Versioning rules are in `spec/v0.md` §14.
 
 ## What it builds on
 
@@ -163,10 +163,10 @@ Both traces were recorded in MuJoCo in a stand-in scene, our failure-search pilo
 - Text (`README.md`, `spec/v0.md`, `spec/variance-v0.md`): CC BY 4.0, in `LICENSE-docs`.
 - Code and examples (the Python files, `spec/tests/`, `spec/examples/`): Apache-2.0, in `LICENSE`.
 
-To credit the text: "Robotense home robot test standard v0, https://github.com/robotense/home-robot-test-standard, CC BY 4.0", and state any changes you made. When you redistribute the code or examples, include `LICENSE` and meet its redistribution terms (section 4).
+To credit the text: "Rovitica home robot test standard v0, https://github.com/rovitica/home-robot-test-standard, CC BY 4.0", and state any changes you made. When you redistribute the code or examples, include `LICENSE` and meet its redistribution terms (section 4).
 
 ## Contact
 
-https://robotense.com
+https://rovitica.com
 
-contact@robotense.com
+contact@rovitica.com

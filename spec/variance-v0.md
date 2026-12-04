@@ -1,6 +1,6 @@
 # Home variance classification and variance card, v0
 
-Status: **draft v0.** Part of the Robotense test standard, with `spec/v0.md`. Robotense publishes and maintains it. The text is published under CC BY 4.0. The rules adopted on the design questions of v0 are in §10.
+Status: **draft v0.** Part of the Rovitica test standard, with `spec/v0.md`. Rovitica publishes and maintains it. The text is published under CC BY 4.0. The rules adopted on the design questions of v0 are in §10.
 
 **Draft additions for variance-v0.1.** Interaction attributes for doors and drawers (§4.3 and §4.3.1), a drawer-clearance card (§9, card 4), robot profiles (§5.1), a reference-path format (§5), and changes proposed from our home generator's implementation (§13). Rows added in v0.1 carry "v0.1" in the tier column.
 
@@ -627,7 +627,7 @@ status: draft
 summary: A loose rug lies across the route the robot must drive, with a raised or fringed edge.
 applies_to: {embodiment_class: [mobile_manipulator, mobile_base], task_family: [any], room_type: [living, bedroom, hallway]}
 origin: {kind: literature, source: "https://faculty.cc.gatech.edu/~beki/j16.pdf", observed_in_real_home: true,
-         media_licence: null, recorded: 2026-11-22, recorded_by: Robotense}
+         media_licence: null, recorded: 2026-11-22, recorded_by: Rovitica}
 classification: {channels: [behavior, observation], attributes: [surface.rug.edge]}
 compile:
   base_requirements: {anchors: [robot.reference_path]}
@@ -677,7 +677,7 @@ status: draft
 summary: The worktop around the target is crowded, and some nearby objects resemble the target.
 applies_to: {embodiment_class: [fixed_arm, mobile_manipulator], task_family: [pick_place], room_type: [kitchen]}
 origin: {kind: literature, source: "https://arxiv.org/html/2401.12202", observed_in_real_home: true,
-         media_licence: null, recorded: 2026-11-22, recorded_by: Robotense}
+         media_licence: null, recorded: 2026-11-22, recorded_by: Rovitica}
 classification:
   channels: [observation, behavior]
   attributes: [clutter.surface.density, clutter.distractor.similarity, clutter.surface.approach_clearance]
@@ -731,7 +731,7 @@ status: draft
 summary: Low sun through a window casts hard light and a bright reflection across the target as seen by the robot's camera.
 applies_to: {embodiment_class: [fixed_arm, mobile_manipulator], task_family: [any], room_type: [kitchen, living]}
 origin: {kind: idea, source: "home lighting conditions", observed_in_real_home: false,
-         media_licence: null, recorded: 2026-11-22, recorded_by: Robotense}
+         media_licence: null, recorded: 2026-11-22, recorded_by: Rovitica}
 classification: {channels: [observation], attributes: [light.daylight.sun, light.artefact.glare, light.artefact.shadow]}
 compile:
   base_requirements: {anchors: [window.main, task.target, camera.front]}
@@ -777,8 +777,8 @@ title: Room to stand at a drawer but not to open it fully
 status: draft
 summary: The free depth in front of a drawer lies between the robot's standing depth and that depth plus the drawer's travel, and both sides are closed off.
 applies_to: {embodiment_class: [mobile_manipulator, humanoid], task_family: [open_articulated], room_type: [kitchen, bedroom, bathroom]}
-origin: {kind: idea, source: "Robotense drawer skill fixtures",
-         observed_in_real_home: false, media_licence: null, recorded: 2026-11-22, recorded_by: Robotense}
+origin: {kind: idea, source: "Rovitica drawer skill fixtures",
+         observed_in_real_home: false, media_licence: null, recorded: 2026-11-22, recorded_by: Rovitica}
 classification: {channels: [behavior], attributes: [furniture.fixture.operating_clearance, furniture.fixture.travel]}
 compile:
   base_requirements:
@@ -862,10 +862,10 @@ Items 1 to 8 are settled for v0: each states the question and the rule v0 adopts
 ## 11. Extension and versioning
 
 - **IDs are stable.** An attribute ID is never renamed or reused. A replaced attribute is marked `deprecated` with a pointer to its successor.
-- **New attributes** need every §2 field, including an evidence grade (H is allowed) and a generation method or "—". Robotense, as maintainer, approves them. A minor version (`variance-v0.1`) adds attributes or values. A major version changes types or ranges in a way that breaks compiled cards.
+- **New attributes** need every §2 field, including an evidence grade (H is allowed) and a generation method or "—". Rovitica, as maintainer, approves them. A minor version (`variance-v0.1`) adds attributes or values. A major version changes types or ranges in a way that breaks compiled cards.
 - **Experimental attributes** use the `x.` prefix (for example `x.surface.rug.curl_radius`). They follow ISO 34504's practice of extending tag trees. They move into the registry after one card using them has compiled and been validated.
 - **Cards** carry `card_version`. A card's compile hash pins it. Editing `compile` creates a new card version, and the old hash stays valid for old episode records.
-- **Governance.** Robotense maintains the classification as part of the test standard.
+- **Governance.** Rovitica maintains the classification as part of the test standard.
 
 ## 12. References
 
